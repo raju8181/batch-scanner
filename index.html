@@ -1,0 +1,228 @@
+
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Batch Sticker Scanner</title>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<style>
+body{font-family:Arial;background:#edf2f7;margin:0;padding:15px}
+.container{max-width:500px;margin:auto;background:white;padding:18px;border-radius:14px}
+h2{text-align:center;color:#075da8}
+button,.upload{display:block;width:100%;padding:14px;margin:10px 0;border:0;border-radius:8px;background:#0873c4;color:white;font-size:16px;font-weight:bold;text-align:center}
+.upload{background:#16834b}
+input[type=file]{display:none}
+#preview{display:none;width:100%;max-height:300px;object-fit:contain}
+#status{padding:12px;background:#edf5fb;border-radius:8px;text-align:center}
+#result{display:none;background:#eef7ff;padding:12px;margin-top:15px;border-radius:8px}
+#batch{width:95%;padding:12px;font-size:20px;text-align:center}
+#qrcode{display:flex;justify-content:center;margin:15px}
+table{width:100%;border-collapse:collapse}
+td,th{padding:8px;border-bottom:1px solid #ddd;text-align:left}
+</style>
+</head>
+<body>
+<div class="container">
+<h2>Batch Sticker Scanner</h2>
+<p style="text-align:center">Automatic Batch Number & QR Generator</p>
+
+<label class="upload" for="photo">📷 Take Photo / Upload Sticker</label>
+<input type="file" id="photo" accept="image/*" capture="environment">
+
+<img id="preview">
+<button id="scanBtn" onclick="scanBatch()" disabled>Scan Batch Number</button>
+<div id="status">पहले एक स्टिकर की फोटो चुनें।</div>
+
+<div id="result">
+<h3>Detected Batch Number</h3>
+<input id="batch" type="text" placeholder="Batch Number">
+<button onclick="generateQR()">Generate QR Code</button>
+<div id="qrcode"></div>
+<button onclick="downloadQR()">Download QR Code</button>
+</div>
+
+<hr>
+<h3>Batch Register</h3>
+<p id="count">Total: 0</p>
+<div id="register"></div>
+<button onclick="exportCSV()">Download Register CSV</button>
+<button onclick="resetPhoto()" style="background:#65717d">New Sticker</button>
+<p style="font-size:12px;color:#666">Register इसी मोबाइल के ब्राउज़र में सेव होगा।</p>
+</div>
+
+<script>
+let selectedImage=null;
+let currentQR=null;
+let records=JSON.parse(localStorage.getItem("batchRecords")||"[]");
+
+const photo=document.getElementById("photo");
+const preview=document.getElementById("preview");
+const scanBtn=document.getElementById("scanBtn");
+const statusBox=document.getElementById("status");
+
+photo.addEventListener("change",function(){
+ const file=this.files[0];
+ if(!file)return;
+ selectedImage=file;
+ preview.src=URL.createObjectURL(file);
+ preview.style.display="block";
+ scanBtn.disabled=false;
+ document.getElementById("result").style.display="none";
+ document.getElementById("qrcode").innerHTML="";
+ statusBox.textContent="फोटो तैयार है। Scan बटन दबाएँ।";
+});
+
+function cleanCode(text){
+ return text.toUpperCase().replace(/[^A-Z0-9]/g,"");
+}
+
+function findBatchNumber(text){
+ const lines=text.split(/\n/).map(x=>x.trim()).filter(Boolean);
+ const label=/BATCH\s*(NUMBER|NO|N0|NUM)/i;
+
+ for(let i=0;i<lines.length;i++){
+  if(label.test(lines[i])){
+   let value=cleanCode(lines[i].replace(label,""));
+   if(value.length>=4 && value.length<=24)return value;
+
+   for(let j=i+1;j<Math.min(i+4,lines.length);j++){
+    let next=cleanCode(lines[j]);
+    if(next.length>=4 && next.length<=24)return next;
+   }
+  }
+ }
+ return "";
+}
+
+async function scanBatch(){
+ if(!selectedImage)return;
+ scanBtn.disabled=true;
+ statusBox.textContent="Scanning...";
+
+ try{
+  const output=await Tesseract.recognize(selectedImage,"eng",{
+   logger:m=>{
+    if(m.status==="recognizing text"){
+     statusBox.textContent="Scanning "+Math.round(m.progress*100)+"%";
+    }
+   }
+  });
+
+  const detected=findBatchNumber(output.data.text);
+  document.getElementById("result").style.display="block";
+
+  if(detected){
+   document.getElementById("batch").value=detected;
+   statusBox.textContent="Batch Number मिला। कृपया जाँचें।";
+  }else{
+   document.getElementById("batch").value="";
+   statusBox.textContent="Batch Number नहीं मिला। नंबर खुद लिख सकते हैं।";
+  }
+ }catch(e){
+  statusBox.textContent="Scanning में समस्या आई। दोबारा कोशिश करें।";
+ }
+ scanBtn.disabled=false;
+}
+
+function generateQR(){
+ const value=document.getElementById("batch").value.trim().toUpperCase();
+
+ if(!/^[A-Z0-9]{1,24}$/.test(value)){
+  alert("सही Batch Number लिखें।");
+  return;
+ }
+
+ const box=document.getElementById("qrcode");
+ box.innerHTML="";
+
+ new QRCode(box,{
+  text:value,
+  width:220,
+  height:220,
+  correctLevel:QRCode.CorrectLevel.H
+ });
+
+ currentQR=value;
+
+ if(!records.some(x=>x.code===value)){
+  records.unshift({
+   code:value,
+   date:new Date().toLocaleString("en-IN")
+  });
+  saveRecords();
+ }
+
+ renderRegister();
+ statusBox.textContent="QR Code तैयार है: "+value;
+}
+
+function saveRecords(){
+ localStorage.setItem("batchRecords",JSON.stringify(records));
+}
+
+function downloadQR(){
+ if(!currentQR){
+  alert("पहले QR Code बनाएँ।");
+  return;
+ }
+ const canvas=document.querySelector("#qrcode canvas");
+ const img=document.querySelector("#qrcode img");
+ const url=canvas?canvas.toDataURL("image/png"):(img?img.src:"");
+ if(!url)return;
+ const a=document.createElement("a");
+ a.href=url;
+ a.download="Batch-"+currentQR+".png";
+ a.click();
+}
+
+function escapeHTML(value){
+ return String(value).replace(/[&<>"']/g,c=>({
+  "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"
+ })[c]);
+}
+
+function renderRegister(){
+ document.getElementById("count").textContent="Total Unique Batches: "+records.length;
+
+ if(!records.length){
+  document.getElementById("register").textContent="अभी कोई रिकॉर्ड नहीं है।";
+  return;
+ }
+
+ let html="<table><tr><th>Batch Number</th><th>Date</th></tr>";
+ records.forEach(x=>{
+  html+="<tr><td>"+escapeHTML(x.code)+"</td><td>"+escapeHTML(x.date)+"</td></tr>";
+ });
+ html+="</table>";
+ document.getElementById("register").innerHTML=html;
+}
+
+function exportCSV(){
+ const rows=[["Batch Number","Date"],...records.map(x=>[x.code,x.date])];
+ const csv=rows.map(row=>row.map(v=>'"'+String(v).replace(/"/g,'""')+'"').join(",")).join("\n");
+ const blob=new Blob(["\uFEFF"+csv],{type:"text/csv;charset=utf-8"});
+ const url=URL.createObjectURL(blob);
+ const a=document.createElement("a");
+ a.href=url;
+ a.download="Batch-Register.csv";
+ a.click();
+ URL.revokeObjectURL(url);
+}
+
+function resetPhoto(){
+ photo.value="";
+ selectedImage=null;
+ currentQR=null;
+ preview.style.display="none";
+ document.getElementById("result").style.display="none";
+ document.getElementById("qrcode").innerHTML="";
+ scanBtn.disabled=true;
+ statusBox.textContent="नई फोटो चुनें।";
+}
+
+renderRegister();
+</script>
+</body>
+</html>
